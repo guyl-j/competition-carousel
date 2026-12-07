@@ -1,0 +1,20 @@
+=== Competition Carousel for Elementor ===
+Stable tag: 1.0.0
+Requires PHP: 7.4
+
+== Setup ==
+
+1. Activate WooCommerce and Elementor. Install this ZIP via Plugins > Add New > Upload Plugin and activate it.
+2. Publish each competition as a WooCommerce product. Add a featured image, a short description and a price.
+3. In the classic WooCommerce product editor, open Product data > Inventory. Enable stock management for this product, turn off backorders, and enter the number of tickets remaining as its stock quantity. Set Total competition tickets to the original allocation. Optionally add the draw date and time as display text. Make sure WooCommerce stock management is enabled under WooCommerce > Settings > Products > Inventory.
+4. In Elementor, add the Competition Carousel widget. Under Competition Products, add a slide for each product. Drag the rows to reorder them. One product displays as a static hero.
+5. Under Carousel Behaviour, set navigation, autoplay, time per slide and fade duration. With navigation and autoplay both off, the first slide is displayed.
+6. Under Style, set responsive minimum height, image fit and crop position, overlay, content spacing, colours and typography. Set the parent Elementor container to Full Width with no horizontal padding to reach the page edges. Use a minimum height of 100 vh to fill the viewport vertically.
+
+== Ticket data ==
+
+The carousel calculates sold as total allocation minus current product-level stock. Use one stock unit per ticket. The bar works with simple products or products with a single shared stock quantity. It is hidden if stock is unmanaged, backorders are enabled, or the ticket figures are incomplete or inconsistent. Stock adjustments, cancellations and restocks affect the calculation in the same way they affect WooCommerce stock. The draw field is a display label and does not schedule or close a competition.
+
+WooCommerce product pages handle entry and checkout. If a competition extension keeps its own ticket counts or draw dates, it needs a separate integration. Stock is read during page rendering. A full-page cache may serve older figures until it refreshes.
+
+Example: 5,999 total tickets and 2,424 in stock displays 3,575 sold and 2,424 left of 5,999.
