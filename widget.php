@@ -52,7 +52,6 @@ final class Widget extends Widget_Base {
 			'prevent_empty' => false,
 		] );
 
-		$this->add_control( 'badge', [ 'label' => 'Badge text', 'type' => Controls::TEXT, 'default' => 'Live competition' ] );
 		$this->add_control( 'button_text', [ 'label' => 'Entry button text', 'type' => Controls::TEXT, 'default' => 'Enter for' ] );
 		$this->add_control( 'heading_tag', [
 			'label' => 'Title HTML tag', 'type' => Controls::SELECT, 'default' => 'h2',
@@ -75,6 +74,26 @@ final class Widget extends Widget_Base {
 		$this->add_control( 'draw_prefix', [
 			'label' => 'Draw label', 'type' => Controls::TEXT, 'default' => 'Draw',
 			'condition' => [ 'show_draw' => 'yes' ],
+		] );
+		$this->end_controls_section();
+
+		$this->start_controls_section( 'badge_content', [ 'label' => 'Competition Badges' ] );
+		foreach ( $this->badge_states() as $state => $label ) {
+			// Retain the saved Live label from earlier widget versions.
+			$this->add_control( 'live' === $state ? 'badge' : 'badge_' . $state, [
+				'label' => $label . ' text',
+				'type' => Controls::TEXT,
+				'default' => 'live' === $state ? 'Live competition' : $label,
+				'description' => 'Leave blank to hide this badge.',
+			] );
+		}
+		$this->add_control( 'badge_ending_hours', [
+			'label' => 'Ending Soon threshold (hours)',
+			'type' => Controls::NUMBER,
+			'min' => 0,
+			'step' => 0.5,
+			'default' => 24,
+			'description' => 'Hours before the competition closes. Set to 0 to disable Ending Soon.',
 		] );
 		$this->end_controls_section();
 
@@ -132,8 +151,8 @@ final class Widget extends Widget_Base {
 		] );
 		foreach ( [
 			'text_colour' => [ 'Text colour', '--ccel-text' ],
-			'accent' => [ 'Badge, button and bar colour', '--ccel-accent' ],
-			'accent_text' => [ 'Badge and button text colour', '--ccel-accent-text' ],
+			'accent' => [ 'Button and bar colour', '--ccel-accent' ],
+			'accent_text' => [ 'Button text colour', '--ccel-accent-text' ],
 			'track_colour' => [ 'Progress track colour', '--ccel-track' ],
 		] as $key => [ $label, $property ] ) {
 			$this->add_control( $key, [
@@ -147,6 +166,30 @@ final class Widget extends Widget_Base {
 				'selector' => '{{WRAPPER}} .ccel-' . $key,
 			] );
 		}
+		$this->end_controls_section();
+
+		$this->start_controls_section( 'badge_style', [ 'label' => 'Competition Badges', 'tab' => Controls::TAB_STYLE ] );
+		foreach ( $this->badge_states() as $state => $label ) {
+			$selector = '{{WRAPPER}} .ccel-badge--' . $state;
+			$this->add_control( 'badge_' . $state . '_heading', [
+				'label' => $label, 'type' => Controls::HEADING, 'separator' => 'before',
+			] );
+			foreach ( [ 'background-color' => 'Background colour', 'color' => 'Text colour' ] as $property => $name ) {
+				$this->add_control( 'badge_' . $state . '_' . str_replace( '-', '_', $property ), [
+					'label' => $name,
+					'type' => Controls::COLOR,
+					'selectors' => [ $selector => $property . ': {{VALUE}};' ],
+				] );
+			}
+			$this->add_group_control( Typography::get_type(), [
+				'name' => 'badge_' . $state . '_typography', 'selector' => $selector,
+			] );
+		}
+		$this->add_responsive_control( 'badge_radius', [
+			'label' => 'Corner radius', 'type' => Controls::SLIDER,
+			'range' => [ 'px' => [ 'min' => 0, 'max' => 50 ] ],
+			'selectors' => [ '{{WRAPPER}} .ccel-badge' => 'border-radius: {{SIZE}}{{UNIT}};' ],
+		] );
 		$this->end_controls_section();
 
 		$this->start_controls_section( 'draw_style', [ 'label' => 'Draw Date and Countdown', 'tab' => Controls::TAB_STYLE ] );
@@ -225,6 +268,55 @@ final class Widget extends Widget_Base {
 				</div>
 			<?php endif; ?>
 		</section>
+		<?php
+	}
+
+	private function badge_states(): array {
+		return [ 'live' => 'Live', 'ending' => 'Ending Soon', 'sold_out' => 'Sold Out' ];
+	}
+
+	private function render_badge( $product, array $settings, bool $sold_out, bool $closed, string $override ): void {
+		$lottery = $product->is_type( 'lottery' );
+		$end = $lottery
+			? $this->draw_timestamp( (string) $product->get_meta( '_lottery_dates_to' ) )
+			: $this->draw_timestamp( $override );
+		$start = $lottery
+			? $this->draw_timestamp( (string) $product->get_meta( '_lottery_dates_from' ) )
+			: null;
+		$now = time();
+		$hours = max( 0, (float) ( $settings['badge_ending_hours'] ?? 24 ) );
+		$ending_at = null !== $end && $hours > 0 ? $end - (int) min( $end, round( $hours * HOUR_IN_SECONDS ) ) : null;
+		$future_end = null !== $end && $end > $now;
+
+		if ( $sold_out ) {
+			$state = 'sold_out';
+		} elseif ( $closed || ( null !== $end && ! $future_end ) ) {
+			return;
+		} elseif ( null !== $start && $start > $now ) {
+			$state = '';
+		} else {
+			$state = null !== $ending_at && $now >= $ending_at ? 'ending' : 'live';
+		}
+
+		$timed = ! $sold_out && ( $future_end || ( null !== $start && $start > $now ) );
+		$labels = [
+			'live' => $settings['badge'] ?? 'Live competition',
+			'ending' => $settings['badge_ending'] ?? 'Ending Soon',
+			'sold_out' => $settings['badge_sold_out'] ?? 'Sold Out',
+		];
+		?>
+		<span class="ccel-badges"<?php if ( $timed ) : ?>
+			data-ccel-badge-start="<?php echo esc_attr( $start ?? '' ); ?>"
+			data-ccel-badge-ending="<?php echo esc_attr( $ending_at ?? '' ); ?>"
+			data-ccel-badge-end="<?php echo esc_attr( $end ?? '' ); ?>"
+		<?php endif; ?>>
+			<?php foreach ( $timed ? [ 'live', 'ending' ] : [ $state ] as $key ) : ?>
+				<?php if ( '' !== trim( $labels[ $key ] ) ) : ?>
+					<span class="ccel-badge ccel-badge--<?php echo esc_attr( $key ); ?>" data-ccel-badge-state="<?php echo esc_attr( $key ); ?>"
+						<?php echo $key === $state ? '' : 'hidden'; ?>><?php echo esc_html( $labels[ $key ] ); ?></span>
+				<?php endif; ?>
+			<?php endforeach; ?>
+		</span>
 		<?php
 	}
 
@@ -312,9 +404,9 @@ final class Widget extends Widget_Base {
 		$description = $product->get_short_description();
 		[ $total, $remaining ] = $this->ticket_counts( $product );
 		$show_progress = 'yes' === ( $settings['show_progress'] ?? '' ) && null !== $remaining && $total > 0 && $remaining <= $total;
-		$sold_out = ! $product->is_in_stock() || 0 === $remaining;
+		$sold_out = 0 === $remaining || ( ! $product->is_type( 'lottery' ) && ! $product->is_in_stock() );
+		$unavailable = $sold_out || ! $product->is_in_stock();
 		$closed = $product->is_type( 'lottery' ) && is_callable( [ $product, 'is_closed' ] ) && $product->is_closed();
-		$status = $sold_out ? 'Sold out' : ( $closed ? 'Competition closed' : $settings['badge'] );
 		$show_price = 'yes' === $settings['show_price'] && '' !== $product->get_price();
 		$button_text = $settings['button_text'] ?: 'Enter competition';
 		// WooCommerce supplies formatted HTML for ranges and sale prices.
@@ -327,9 +419,7 @@ final class Widget extends Widget_Base {
 				'sizes' => '100vw',
 			] ); ?>
 			<div class="ccel-copy">
-				<?php if ( $status ) : ?>
-					<span class="ccel-badge"><?php echo esc_html( $status ); ?></span>
-				<?php endif; ?>
+				<?php $this->render_badge( $product, $settings, $sold_out, $closed, $override ); ?>
 				<<?php echo $title_tag; ?> class="ccel-title"><?php echo esc_html( $product->get_name() ); ?></<?php echo $title_tag; ?>>
 				<?php if ( 'yes' === $settings['show_description'] && $description ) : ?>
 					<div class="ccel-description"><?php echo wp_kses_post( wpautop( $description ) ); ?></div>
@@ -350,8 +440,8 @@ final class Widget extends Widget_Base {
 				<?php endif; ?>
 				<div class="ccel-actions">
 					<a class="ccel-button" href="<?php echo esc_url( $product->get_permalink() ); ?>">
-						<?php echo esc_html( ( $sold_out || $closed ) ? 'View competition' : ( $price ? $button_text : ( 'Enter for' === $button_text ? 'Enter competition' : $button_text ) ) ); ?>
-						<?php if ( ! $sold_out && ! $closed && $price ) : ?><span class="ccel-price"><?php echo wp_kses_post( $price ); ?></span><?php endif; ?>
+						<?php echo esc_html( ( $unavailable || $closed ) ? 'View competition' : ( $price ? $button_text : ( 'Enter for' === $button_text ? 'Enter competition' : $button_text ) ) ); ?>
+						<?php if ( ! $unavailable && ! $closed && $price ) : ?><span class="ccel-price"><?php echo wp_kses_post( $price ); ?></span><?php endif; ?>
 					</a>
 					<?php $this->render_draw( $product, $settings, $override ); ?>
 				</div>

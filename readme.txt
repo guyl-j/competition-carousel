@@ -1,5 +1,5 @@
 === Competition Carousel for Elementor ===
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 Requires PHP: 7.4
 
 == Setup ==
@@ -26,3 +26,11 @@ For lottery products, the carousel uses the lottery maximum ticket allocation an
 The scheduled lottery end date is the default draw date displayed by the carousel. If your draw takes place at a different time from the entry deadline, set Override draw date and time in that product's slide. The override only affects the carousel display.
 
 Under Competition Products, select Static date or Flip countdown and optionally change the Draw label. The date uses your WordPress time zone and date/time settings. Once the countdown reaches zero, the scheduled date is shown. Under Style > Draw Date and Countdown, adjust the date and tile colours, radius and typography.
+
+== Competition badges ==
+
+Under Content > Competition Badges, edit the Live, Ending Soon and Sold Out labels. Clear a label to hide that state. Ending Soon defaults to 24 hours before entries close. Enter 0 to disable the Ending Soon state. The badge uses the Lottery entry deadline even when the draw display has an override. For non-lottery products, the slide's configured date override provides the deadline.
+
+Sold Out takes priority once there are no tickets left. Inactive and closed competitions with tickets left have no badge. On open pages the time-based badge updates at the scheduled boundaries. Ticket counts and Sold Out status update when the page is rendered, subject to page caching.
+
+Under Style > Competition Badges, set each state's background colour, text colour and typography. The badge corner radius applies to all three states.

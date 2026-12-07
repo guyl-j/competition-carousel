@@ -178,8 +178,48 @@
 		});
 	}
 
+	const timedBadges = new Map();
+	let badgeTimer;
+
+	function updateBadges() {
+		window.clearTimeout(badgeTimer);
+		const now = Date.now();
+		let nextUpdate = Infinity;
+
+		timedBadges.forEach(({start, ending, end, labels}, badge) => {
+			if (!badge.isConnected) {
+				timedBadges.delete(badge);
+				return;
+			}
+			const state = now < start || now >= end ? '' : now >= ending ? 'ending' : 'live';
+			labels.forEach((label) => {
+				label.hidden = label.dataset.ccelBadgeState !== state;
+			});
+			const next = Math.min(...[start, ending, end].filter(time => time > now));
+			if (!Number.isFinite(next)) timedBadges.delete(badge);
+			else nextUpdate = Math.min(nextUpdate, next);
+		});
+
+		if (Number.isFinite(nextUpdate)) {
+			badgeTimer = window.setTimeout(updateBadges, Math.min(nextUpdate - now, 2147483647));
+		}
+	}
+
+	function startBadges(scope) {
+		scope.querySelectorAll('.ccel-badges[data-ccel-badge-end]').forEach((badge) => {
+			timedBadges.set(badge, {
+				start: badge.dataset.ccelBadgeStart ? Number(badge.dataset.ccelBadgeStart) * 1000 : -Infinity,
+				ending: badge.dataset.ccelBadgeEnding ? Number(badge.dataset.ccelBadgeEnding) * 1000 : Infinity,
+				end: badge.dataset.ccelBadgeEnd ? Number(badge.dataset.ccelBadgeEnd) * 1000 : Infinity,
+				labels: badge.querySelectorAll('[data-ccel-badge-state]'),
+			});
+		});
+		updateBadges();
+	}
+
 	function start(scope) {
 		startCountdowns(scope);
+		startBadges(scope);
 		const editorMode = !!window.elementorFrontend?.isEditMode?.();
 		scope.querySelectorAll('.ccel-carousel').forEach((carousel) => {
 			const controller = initialize(carousel, editorMode);
@@ -187,7 +227,10 @@
 		});
 	}
 
-	document.addEventListener('visibilitychange', () => updateAutoplay('schedule'));
+	document.addEventListener('visibilitychange', () => {
+		updateAutoplay('schedule');
+		if (!document.hidden) updateBadges();
+	});
 	reducedMotion.addEventListener('change', () => updateAutoplay('reduceMotion'));
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', () => start(document), { once: true });
