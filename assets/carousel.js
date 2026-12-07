@@ -48,6 +48,7 @@
 				slides[index].hidden = false;
 				slides[index].classList.add('ccel-entering');
 				updateDots();
+				tickCountdowns();
 			}
 			schedule();
 		}
@@ -100,6 +101,73 @@
 		};
 	}
 
+	const countdowns = new Map();
+	let countdownTimer;
+
+	function renderDigits(container, value) {
+		const digits = String(value).padStart(2, '0');
+		while (container.children.length > digits.length) {
+			container.lastElementChild.remove();
+		}
+		for (let index = 0; index < digits.length; index++) {
+			const existing = container.children[index];
+			if (existing?.textContent === digits[index]) continue;
+			const digit = document.createElement('span');
+			digit.className = 'ccel-digit';
+			digit.textContent = digits[index];
+			if (existing) {
+				digit.classList.add('ccel-digit-changing');
+				existing.replaceWith(digit);
+			} else {
+				container.append(digit);
+			}
+		}
+	}
+
+	function tickCountdowns() {
+		const now = Date.now();
+		countdowns.forEach(({deadline, face, slots}, display) => {
+			if (!display.isConnected || deadline <= now) {
+				display.classList.remove('ccel-countdown-active');
+				face.hidden = true;
+				countdowns.delete(display);
+				return;
+			}
+			if (display.closest('[hidden]')) return;
+
+			const seconds = Math.ceil((deadline - now) / 1000);
+			const values = [
+				Math.floor(seconds / 86400),
+				Math.floor(seconds / 3600) % 24,
+				Math.floor(seconds / 60) % 60,
+				seconds % 60,
+			];
+			slots.forEach((slot, index) => renderDigits(slot, values[index]));
+			face.hidden = false;
+			display.classList.add('ccel-countdown-active');
+		});
+		if (!countdowns.size && countdownTimer !== undefined) {
+			window.clearInterval(countdownTimer);
+			countdownTimer = undefined;
+		}
+	}
+
+	function startCountdowns(scope) {
+		scope.querySelectorAll('[data-ccel-deadline]').forEach((display) => {
+			if (countdowns.has(display)) return;
+			const deadline = Number(display.dataset.ccelDeadline) * 1000;
+			const face = display.querySelector('.ccel-countdown');
+			const slots = Array.from(face.querySelectorAll('.ccel-digits'));
+			if (Number.isFinite(deadline) && deadline > Date.now()) {
+				countdowns.set(display, {deadline, face, slots});
+			}
+		});
+		tickCountdowns();
+		if (countdowns.size && countdownTimer === undefined) {
+			countdownTimer = window.setInterval(tickCountdowns, 250);
+		}
+	}
+
 	const autoplay = new Map();
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -111,6 +179,7 @@
 	}
 
 	function start(scope) {
+		startCountdowns(scope);
 		const editorMode = !!window.elementorFrontend?.isEditMode?.();
 		scope.querySelectorAll('.ccel-carousel').forEach((carousel) => {
 			const controller = initialize(carousel, editorMode);

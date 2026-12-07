@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Competition Carousel for Elementor
  * Description: Full-width WooCommerce competition slides with ticket availability and draw details.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: Framework Web
  * Requires PHP: 7.4
  * Text Domain: competition-carousel
@@ -15,8 +15,8 @@ add_action( 'elementor/widgets/register', static function ( $manager ) {
 		return;
 	}
 
-	wp_register_style( 'ccel-carousel', plugins_url( 'assets/carousel.css', __FILE__ ), [], '1.0.0' );
-	wp_register_script( 'ccel-carousel', plugins_url( 'assets/carousel.js', __FILE__ ), [ 'elementor-frontend' ], '1.0.0', true );
+	wp_register_style( 'ccel-carousel', plugins_url( 'assets/carousel.css', __FILE__ ), [], '1.1.0' );
+	wp_register_script( 'ccel-carousel', plugins_url( 'assets/carousel.js', __FILE__ ), [ 'elementor-frontend' ], '1.1.0', true );
 
 	require_once __DIR__ . '/widget.php';
 	$manager->register( new \CCEL\Widget() );

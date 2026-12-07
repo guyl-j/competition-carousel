@@ -39,6 +39,11 @@ final class Widget extends Widget_Base {
 			'options' => $options,
 			'label_block' => true,
 		] );
+		$repeater->add_control( 'draw_override', [
+			'label' => 'Override draw date and time',
+			'type' => Controls::DATE_TIME,
+			'description' => 'Optional. Uses the WordPress site time zone. Leave blank to use the product date.',
+		] );
 		$this->add_control( 'slides', [
 			'label' => 'Slides',
 			'type' => Controls::REPEATER,
@@ -62,6 +67,15 @@ final class Widget extends Widget_Base {
 		] as $key => $label ) {
 			$this->add_control( 'show_' . $key, [ 'label' => $label, 'type' => Controls::SWITCHER, 'default' => 'yes' ] );
 		}
+		$this->add_control( 'draw_display', [
+			'label' => 'Draw display', 'type' => Controls::SELECT, 'default' => 'date',
+			'options' => [ 'date' => 'Static date', 'countdown' => 'Flip countdown' ],
+			'condition' => [ 'show_draw' => 'yes' ],
+		] );
+		$this->add_control( 'draw_prefix', [
+			'label' => 'Draw label', 'type' => Controls::TEXT, 'default' => 'Draw',
+			'condition' => [ 'show_draw' => 'yes' ],
+		] );
 		$this->end_controls_section();
 
 		$this->start_controls_section( 'carousel_section', [ 'label' => 'Carousel Behaviour' ] );
@@ -134,6 +148,32 @@ final class Widget extends Widget_Base {
 			] );
 		}
 		$this->end_controls_section();
+
+		$this->start_controls_section( 'draw_style', [ 'label' => 'Draw Date and Countdown', 'tab' => Controls::TAB_STYLE ] );
+		foreach ( [
+			'draw_text' => [ 'Text colour', '--ccel-draw-text' ],
+			'draw_background' => [ 'Date background', '--ccel-draw-background' ],
+			'draw_border' => [ 'Date border colour', '--ccel-draw-border' ],
+			'flip_background' => [ 'Flip tile background', '--ccel-flip-background' ],
+			'flip_text' => [ 'Flip digit colour', '--ccel-flip-text' ],
+		] as $key => [ $label, $property ] ) {
+			$this->add_control( $key, [
+				'label' => $label, 'type' => Controls::COLOR,
+				'selectors' => [ '{{WRAPPER}} .ccel-carousel' => $property . ': {{VALUE}};' ],
+			] );
+		}
+		$this->add_responsive_control( 'draw_radius', [
+			'label' => 'Corner radius', 'type' => Controls::SLIDER,
+			'range' => [ 'px' => [ 'min' => 0, 'max' => 40 ] ],
+			'selectors' => [ '{{WRAPPER}} .ccel-carousel' => '--ccel-draw-radius: {{SIZE}}{{UNIT}};' ],
+		] );
+		foreach ( [ 'date' => '.ccel-draw', 'digits' => '.ccel-digit' ] as $key => $selector ) {
+			$this->add_group_control( Typography::get_type(), [
+				'name' => 'draw_' . $key . '_typography', 'label' => 'date' === $key ? 'Date typography' : 'Digit typography',
+				'selector' => '{{WRAPPER}} ' . $selector,
+			] );
+		}
+		$this->end_controls_section();
 	}
 
 	protected function render(): void {
@@ -143,7 +183,7 @@ final class Widget extends Widget_Base {
 			$id = absint( $slide['product_id'] ?? 0 );
 			$product = $id ? wc_get_product( $id ) : false;
 			if ( $product && 'publish' === $product->get_status() && ! get_post_field( 'post_password', $product->get_id() ) ) {
-				$products[ $id ] = $product;
+				$products[ $id ] = [ $product, $slide['draw_override'] ?? '' ];
 			}
 		}
 		if ( ! $products ) {
@@ -163,8 +203,8 @@ final class Widget extends Widget_Base {
 			data-overlay="<?php echo esc_attr( $settings['overlay_style'] ); ?>" data-delay="<?php echo esc_attr( $autoplay ? $delay : 0 ); ?>"
 			style="--ccel-duration:<?php echo esc_attr( $duration ); ?>ms">
 			<div class="ccel-slides">
-				<?php $index = 0; foreach ( $products as $product ) : ?>
-					<?php $this->render_slide( $product, $settings, $index++, $count ); ?>
+				<?php $index = 0; foreach ( $products as [ $product, $override ] ) : ?>
+					<?php $this->render_slide( $product, $settings, $index++, $count, $override ); ?>
 				<?php endforeach; ?>
 			</div>
 			<?php if ( $count > 1 && ( 'none' !== $navigation || $autoplay ) ) : ?>
@@ -188,16 +228,93 @@ final class Widget extends Widget_Base {
 		<?php
 	}
 
-	private function render_slide( $product, array $settings, int $index, int $count ): void {
+	private function ticket_counts( $product ): array {
+		if ( $product->is_type( 'lottery' ) ) {
+			$total = is_callable( [ $product, 'get_max_tickets' ] )
+				? (int) $product->get_max_tickets()
+				: (int) $product->get_meta( '_max_tickets' );
+			$count = is_callable( [ $product, 'get_lottery_participants_count' ] )
+				? $product->get_lottery_participants_count()
+				: $product->get_meta( '_lottery_participants_count' );
+			$sold = empty( $count ) ? 0 : filter_var( $count, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0 ] ] );
+
+			if ( false !== $sold && $total > 0 && $sold <= $total ) {
+				return [ $total, $total - $sold ];
+			}
+
+			return [ 0, null ];
+		}
+
+		$total = (int) $product->get_meta( '_ccel_ticket_total' );
+		$stock = filter_var( $product->get_stock_quantity(), FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0 ] ] );
+		$remaining = $product->managing_stock() && ! $product->backorders_allowed() && false !== $stock ? $stock : null;
+
+		return [ $total, $remaining ];
+	}
+
+	private function draw_timestamp( string $value ): ?int {
+		$value = trim( $value );
+		foreach ( [ 'Y-m-d H:i:s', 'Y-m-d H:i' ] as $format ) {
+			$date = \DateTimeImmutable::createFromFormat( '!' . $format, $value, wp_timezone() );
+			if ( $date && $date->format( $format ) === $value ) {
+				return $date->getTimestamp();
+			}
+		}
+
+		return null;
+	}
+
+	private function render_draw( $product, array $settings, string $override ): void {
+		if ( 'yes' !== ( $settings['show_draw'] ?? '' ) ) {
+			return;
+		}
+
+		$timestamp = $this->draw_timestamp( $override );
+		if ( null === $timestamp && $product->is_type( 'lottery' ) ) {
+			$timestamp = $this->draw_timestamp( (string) $product->get_meta( '_lottery_dates_to' ) );
+		}
+		$date_text = null !== $timestamp
+			? wp_date( get_option( 'date_format' ) . ', ' . get_option( 'time_format' ), $timestamp )
+			: (string) $product->get_meta( '_ccel_draw_label' );
+		if ( '' === $date_text ) {
+			return;
+		}
+		$prefix = trim( $settings['draw_prefix'] ?? 'Draw' );
+		$countdown = null !== $timestamp && 'countdown' === ( $settings['draw_display'] ?? 'date' );
+		$units = [ __( 'Days', 'competition-carousel' ), __( 'Hours', 'competition-carousel' ), __( 'Minutes', 'competition-carousel' ), __( 'Seconds', 'competition-carousel' ) ];
+		?>
+		<div class="ccel-draw-display"<?php if ( $countdown ) : ?> data-ccel-deadline="<?php echo esc_attr( $timestamp ); ?>"<?php endif; ?>>
+			<span class="ccel-draw">
+				<?php echo '' === $prefix ? '' : esc_html( $prefix . ':' ); ?>
+				<?php if ( null !== $timestamp ) : ?>
+					<time datetime="<?php echo esc_attr( wp_date( DATE_ATOM, $timestamp ) ); ?>"><?php echo esc_html( $date_text ); ?></time>
+				<?php else : ?>
+					<?php echo esc_html( $date_text ); ?>
+				<?php endif; ?>
+			</span>
+			<?php if ( $countdown ) : ?>
+				<div class="ccel-countdown" aria-hidden="true" hidden>
+					<?php if ( '' !== $prefix ) : ?><span class="ccel-countdown-label"><?php echo esc_html( $prefix ); ?></span><?php endif; ?>
+					<?php foreach ( $units as $unit ) : ?>
+						<span class="ccel-countdown-unit">
+							<span class="ccel-digits"></span>
+							<span><?php echo esc_html( $unit ); ?></span>
+						</span>
+					<?php endforeach; ?>
+				</div>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	private function render_slide( $product, array $settings, int $index, int $count, string $override ): void {
 		$title_tag = in_array( $settings['heading_tag'], [ 'h1', 'h2', 'h3' ], true ) ? $settings['heading_tag'] : 'h2';
 		$description = $product->get_short_description();
-		$draw = $product->get_meta( '_ccel_draw_label' );
-		$total = (int) $product->get_meta( '_ccel_ticket_total' );
-		$stock = $product->get_stock_quantity();
-		$remaining = filter_var( $stock, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0 ] ] );
-		$limited_stock = $product->managing_stock() && ! $product->backorders_allowed() && false !== $remaining;
-		$show_progress = 'yes' === $settings['show_progress'] && $limited_stock && $total > 0 && $remaining <= $total;
-		$sold_out = ! $product->is_in_stock() || ( $limited_stock && 0 === $remaining );
+		[ $total, $remaining ] = $this->ticket_counts( $product );
+		$show_progress = 'yes' === ( $settings['show_progress'] ?? '' ) && null !== $remaining && $total > 0 && $remaining <= $total;
+		$sold_out = ! $product->is_in_stock() || 0 === $remaining;
+		$closed = $product->is_type( 'lottery' ) && is_callable( [ $product, 'is_closed' ] ) && $product->is_closed();
+		$status = $sold_out ? 'Sold out' : ( $closed ? 'Competition closed' : $settings['badge'] );
 		$show_price = 'yes' === $settings['show_price'] && '' !== $product->get_price();
 		$button_text = $settings['button_text'] ?: 'Enter competition';
 		// WooCommerce supplies formatted HTML for ranges and sale prices.
@@ -210,8 +327,8 @@ final class Widget extends Widget_Base {
 				'sizes' => '100vw',
 			] ); ?>
 			<div class="ccel-copy">
-				<?php if ( $settings['badge'] || $sold_out ) : ?>
-					<span class="ccel-badge"><?php echo esc_html( $sold_out ? 'Sold out' : $settings['badge'] ); ?></span>
+				<?php if ( $status ) : ?>
+					<span class="ccel-badge"><?php echo esc_html( $status ); ?></span>
 				<?php endif; ?>
 				<<?php echo $title_tag; ?> class="ccel-title"><?php echo esc_html( $product->get_name() ); ?></<?php echo $title_tag; ?>>
 				<?php if ( 'yes' === $settings['show_description'] && $description ) : ?>
@@ -233,12 +350,10 @@ final class Widget extends Widget_Base {
 				<?php endif; ?>
 				<div class="ccel-actions">
 					<a class="ccel-button" href="<?php echo esc_url( $product->get_permalink() ); ?>">
-						<?php echo esc_html( $sold_out ? 'View competition' : ( $price ? $button_text : ( 'Enter for' === $button_text ? 'Enter competition' : $button_text ) ) ); ?>
-						<?php if ( ! $sold_out && $price ) : ?><span class="ccel-price"><?php echo wp_kses_post( $price ); ?></span><?php endif; ?>
+						<?php echo esc_html( ( $sold_out || $closed ) ? 'View competition' : ( $price ? $button_text : ( 'Enter for' === $button_text ? 'Enter competition' : $button_text ) ) ); ?>
+						<?php if ( ! $sold_out && ! $closed && $price ) : ?><span class="ccel-price"><?php echo wp_kses_post( $price ); ?></span><?php endif; ?>
 					</a>
-					<?php if ( 'yes' === $settings['show_draw'] && $draw ) : ?>
-						<span class="ccel-draw"><?php echo esc_html( sprintf( 'Draw: %s', $draw ) ); ?></span>
-					<?php endif; ?>
+					<?php $this->render_draw( $product, $settings, $override ); ?>
 				</div>
 			</div>
 		</article>
